@@ -1,0 +1,26 @@
+name: build-apk
+on: [push, workflow_dispatch]
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: "8.9" }
+      - name: Llave de firma
+        env:
+          KS_B64: ${{ secrets.KEYSTORE_B64 }}
+        run: echo "$KS_B64" | base64 -d > app/majano.jks
+      - run: gradle assembleRelease
+        env:
+          KS_PASS: ${{ secrets.KS_PASS }}
+      - name: Publicar APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp app/build/outputs/apk/release/*.apk majano-iptv.apk
+          gh release create "v${{ github.run_number }}" majano-iptv.apk --title "v${{ github.run_number }}" --latest
