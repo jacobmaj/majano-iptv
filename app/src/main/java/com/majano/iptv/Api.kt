@@ -52,6 +52,7 @@ class Api(url: String, val u: String, val p: String, private val dir: File) {
         if (force) { mem.clear(); all = null; dir.listFiles()?.forEach { it.delete() } }
         return mem.getOrPut(kind) { if (m3u) m3uCat(kind) else cats(kind) to items(kind) }
     }
+    fun clearCache() { mem.clear(); all = null; epgCache.clear(); dir.listFiles()?.forEach { it.delete() } }
     fun adultIds(kind: String): Set<String> = mem[kind]?.first?.filter { ADULT.containsMatchIn(it.value) }?.keys ?: emptySet()
 
     private fun cats(kind: String): Map<String, String> {

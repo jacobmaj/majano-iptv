@@ -2,7 +2,7 @@ plugins { id("com.android.application"); id("org.jetbrains.kotlin.android"); id(
 android {
     namespace = "com.majano.iptv"
     compileSdk = 35
-    defaultConfig { applicationId = "com.majano.iptv"; minSdk = 23; targetSdk = 34; versionCode = (System.currentTimeMillis() / 60000L).toInt(); versionName = "3.0" }
+    defaultConfig { applicationId = "com.majano.iptv"; minSdk = 23; targetSdk = 34; versionCode = (System.currentTimeMillis() / 60000L).toInt(); versionName = "3.3" }
     signingConfigs { create("majano") { storeFile = file("majano.jks"); storePassword = System.getenv("KS_PASS"); keyAlias = "majano"; keyPassword = System.getenv("KS_PASS") } }
     buildTypes { release { if (System.getenv("KS_PASS") != null) signingConfig = signingConfigs.getByName("majano"); isMinifyEnabled = false } }
     buildFeatures { compose = true }

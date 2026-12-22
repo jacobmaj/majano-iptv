@@ -3,6 +3,7 @@
 package com.majano.iptv
 
 import androidx.activity.compose.BackHandler
+import android.widget.Toast
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
@@ -142,7 +143,7 @@ fun Browser(kind: String, bs: BrowseState, api: Api, st: Store, active: Boolean,
             }
         } else if (compact) {
             Column(Modifier.fillMaxSize()) {
-                TopBar(b) { refresh++ }
+                TopBar(b) { refresh++; Toast.makeText(ctx, "Actualizando contenido del proveedor…", Toast.LENGTH_SHORT).show() }
                 LazyRow(Modifier.padding(horizontal = 8.dp, vertical = 4.dp), bs.cats, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     item { Chip("Todos", sel = bs.cat == null) { bs.cat = null } }
                     item { Chip("★ Favoritos", sel = bs.cat == "#fav") { bs.cat = "#fav" } }
@@ -157,7 +158,7 @@ fun Browser(kind: String, bs: BrowseState, api: Api, st: Store, active: Boolean,
             Row(Modifier.fillMaxSize()) {
                 CatPane(b, catFr, { catMenu = it }, Modifier.width(leftW).fillMaxHeight())
                 Column(Modifier.weight(1f).fillMaxHeight()) {
-                    TopBar(b) { refresh++ }
+                    TopBar(b) { refresh++; Toast.makeText(ctx, "Actualizando contenido del proveedor…", Toast.LENGTH_SHORT).show() }
                     ItemList(b, selFr, { pick(it) }, { menu = it }, Modifier.weight(1f).fillMaxWidth())
                 }
                 if (bs.sel != null) DetailPane(b, pv, epFr, play, { playLive(it) }, { catchup = it }, Modifier.width(rightW).fillMaxHeight())
@@ -212,7 +213,7 @@ fun TopBar(b: BCtx, onRefresh: () -> Unit) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(bs.q, { bs.q = it }, Modifier.weight(1f), placeholder = { Text("Buscar…", fontSize = 13.sp) }, singleLine = true, textStyle = TextStyle(fontSize = 14.sp))
             Chip("Voz", onClick = voice)
-            Chip("↻", onClick = onRefresh)
+            Chip("↻ Actualizar", onClick = onRefresh)
         }
     }
 }
@@ -411,45 +412,55 @@ fun SeriesPane(b: BCtx, x: Item, epFr: FocusRequester, play: (List<PI>, Int) -> 
     val seasons = eps.map { it.season }.distinct()
     val cur = if (bs.season in seasons) bs.season else (last?.optInt("season", -1)?.takeIf { it in seasons } ?: seasons.firstOrNull() ?: 0)
     var sd by remember(x.id) { mutableStateOf(0) }
-    var seasonDlg by remember { mutableStateOf(false) }
     var epMenu by remember { mutableStateOf<Ep?>(null) }
     val shown = eps.filter { it.season == cur }
     val ls = rememberLazyListState()
     val fav = bs.fv >= 0 && st.isFav(x)
-    LaunchedEffect(cur, eps.size, rt) { val k = shown.indexOfFirst { it.id == lastEp }; if (k > 0) ls.scrollToItem(k) }
+    val rows = seasons.chunked(5)
+    val epBase = 4 + rows.size   // posición del primer capítulo dentro de la lista que se desplaza
+    LaunchedEffect(cur, eps.size, rt) { val k = shown.indexOfFirst { it.id == lastEp }; if (rt > 0 && k >= 0) ls.scrollToItem(epBase + k) }
     fun queue() = eps.map { PI("${x.name} T${it.season}E${it.num} ${it.title}", api.url("series", it.id, it.ext), "ep:${it.id}", false, x, it.season, it.id) }
 
-    Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Logo(x, Modifier.width(80.dp).height(116.dp).clip(RoundedCornerShape(10.dp)), ContentScale.Crop)
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(x.name, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                val si = info?.first
-                if (si != null && si.line().isNotEmpty()) Text(si.line(), fontSize = 11.sp, color = Ui.acc, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text((si?.plot ?: x.plot).ifEmpty { "Sin sinopsis del proveedor" }, fontSize = 12.sp, color = Ui.dim, maxLines = 4, overflow = TextOverflow.Ellipsis)
-                if (si != null && si.cast.isNotEmpty()) Text("Reparto: ${si.cast}", fontSize = 11.sp, color = Ui.dim, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            }
-        }
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            val li = eps.indexOfFirst { it.id == lastEp }
-            val ci = if (li >= 0 && st.seen("ep:$lastEp") && li < eps.lastIndex) li + 1 else li   // si ya terminó ese capítulo, sigue el siguiente
-            PrimaryBtn(if (ci >= 0) "▶ Continuar" else "▶ Reproducir") { if (eps.isNotEmpty()) play(queue(), maxOf(ci, 0)) }
-            Chip(if (fav) "★ Favorito" else "☆ Favorito") { st.toggleFav(x); bs.fv++ }
-        }
-        if (info == null) Text("Cargando capítulos…", color = Ui.dim)
-        else if (eps.isEmpty()) Text("Esta serie no trae capítulos", color = Ui.dim)
-        else {
-            Chip("Temporada $cur   ▾", sel = false) { seasonDlg = true }
-            LazyColumn(state = ls, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                items(shown) { e ->
-                    val k = "ep:${e.id}"
-                    val mark = if (sd < 0) "" else if (st.seen(k)) "✓" else if (st.pos(k) > 0) "◐" else ""
-                    EpisodeRow(e, mark, if (e.id == lastEp) Modifier.focusRequester(epFr) else Modifier, { epMenu = e }) { play(queue(), eps.indexOf(e)) }
+    // Todo el panel se desplaza hacia abajo: datos, botones, TODAS las temporadas y luego los capítulos
+    LazyColumn(Modifier.fillMaxSize(), ls, contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Logo(x, Modifier.width(80.dp).height(116.dp).clip(RoundedCornerShape(10.dp)), ContentScale.Crop)
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(x.name, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    val si = info?.first
+                    if (si != null && si.line().isNotEmpty()) Text(si.line(), fontSize = 11.sp, color = Ui.acc, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text((si?.plot ?: x.plot).ifEmpty { "Sin sinopsis del proveedor" }, fontSize = 12.sp, color = Ui.dim, maxLines = 4, overflow = TextOverflow.Ellipsis)
+                    if (si != null && si.cast.isNotEmpty()) Text("Reparto: ${si.cast}", fontSize = 11.sp, color = Ui.dim, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
+        item {
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                val li = eps.indexOfFirst { it.id == lastEp }
+                val ci = if (li >= 0 && st.seen("ep:$lastEp") && li < eps.lastIndex) li + 1 else li   // si ya terminó ese capítulo, sigue el siguiente
+                PrimaryBtn(if (ci >= 0) "▶ Continuar" else "▶ Reproducir") { if (eps.isNotEmpty()) play(queue(), maxOf(ci, 0)) }
+                Chip(if (fav) "★ Favorito" else "☆ Favorito") { st.toggleFav(x); bs.fv++ }
+            }
+        }
+        if (info == null) item { Text("Cargando capítulos…", color = Ui.dim) }
+        else if (eps.isEmpty()) item { Text("Esta serie no trae capítulos", color = Ui.dim) }
+        else {
+            item { Text("Temporadas (${seasons.size})", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Ui.dim) }
+            items(rows) { r ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    r.forEach { n -> Chip(if (n == 0) "Esp." else "$n", sel = n == cur, m = Modifier.weight(1f)) { bs.season = n } }
+                    repeat(5 - r.size) { Spacer(Modifier.weight(1f)) }
+                }
+            }
+            item { Text("Temporada $cur · ${shown.size} capítulos", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Ui.dim) }
+            items(shown) { e ->
+                val k = "ep:${e.id}"
+                val mark = if (sd < 0) "" else if (st.seen(k)) "✓" else if (st.pos(k) > 0) "◐" else ""
+                EpisodeRow(e, mark, if (e.id == lastEp) Modifier.focusRequester(epFr) else Modifier, { epMenu = e }) { play(queue(), eps.indexOf(e)) }
+            }
+        }
     }
-    if (seasonDlg) ActionDialog("Elegir temporada", seasons.map { n -> act((if (n == cur) "● " else "") + "Temporada $n") { bs.season = n } }) { seasonDlg = false }
     epMenu?.let { e ->
         val k = "ep:${e.id}"
         ActionDialog("T${e.season}E${e.num}  ${e.title}", listOf(

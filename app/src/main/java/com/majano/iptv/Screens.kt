@@ -102,6 +102,7 @@ fun Home(st: Store, a: Api, profiles: List<Profile>, act: Int, open: (String) ->
          add: () -> Unit, remove: () -> Unit, imported: () -> Unit, search: () -> Unit) {
     val ctx = LocalContext.current
     val compact = LocalConfiguration.current.screenWidthDp < 600
+    val sc0 = rememberCoroutineScope()
     val fr = remember { FocusRequester() }
     var ext by remember { mutableStateOf(st.external) }
     var par by remember { mutableStateOf(st.parental) }
@@ -144,6 +145,16 @@ fun Home(st: Store, a: Api, profiles: List<Profile>, act: Int, open: (String) ->
             Tile("Live TV", "Canales en vivo", listOf(Color(0xFF14B8A6), Color(0xFF2563EB)), Modifier.weight(1.2f).focusRequester(fr), compact) { open("live") }
             Tile("Películas", "Cine y estrenos", listOf(Color(0xFFEC4899), Color(0xFFF59E0B)), Modifier.weight(1f), compact) { open("movie") }
             Tile("Series", "Temporadas y capítulos", listOf(Color(0xFF8B5CF6), Color(0xFFEC4899)), Modifier.weight(1f), compact) { open("series") }
+        }
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Chip("↻ Actualizar contenido") {
+                Toast.makeText(ctx, "Actualizando contenido del proveedor…", Toast.LENGTH_SHORT).show()
+                sc0.launch {
+                    withContext(Dispatchers.IO) { a.clearCache() }
+                    Toast.makeText(ctx, "Listo: se descargará lo nuevo al abrir Live, Películas o Series", Toast.LENGTH_LONG).show()
+                    imported()
+                }
+            }
         }
         if (rec.isNotEmpty()) {
             Text("Continuar viendo", fontSize = 16.sp, fontWeight = FontWeight.Bold)
