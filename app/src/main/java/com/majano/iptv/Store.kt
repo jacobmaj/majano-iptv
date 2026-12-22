@@ -159,6 +159,13 @@ class Store(c: Context) {
         val d = a.optLong(1)
         return if (d > 0) (a.optLong(0).toFloat() / d).coerceIn(0f, 1f) else 0f
     }
+    fun fractions(keys: List<String>): Map<String, Float> {
+        val o = obj("pos")
+        return keys.associateWith { k ->
+            val a = o.optJSONArray(k); val d = a?.optLong(1) ?: 0L
+            if (a != null && d > 0) (a.optLong(0).toFloat() / d).coerceIn(0f, 1f) else 0f
+        }
+    }
     fun seen(k: String) = sp.getStringSet(uks("seen"), emptySet())!!.contains(k)
     fun setSeen(k: String, b: Boolean) {
         val s = sp.getStringSet(uks("seen"), emptySet())!!.toMutableSet()

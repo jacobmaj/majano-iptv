@@ -4,6 +4,7 @@ package com.majano.iptv
 
 import androidx.activity.compose.BackHandler
 import android.widget.Toast
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
@@ -22,14 +23,19 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -413,15 +419,19 @@ fun SeriesPane(b: BCtx, x: Item, epFr: FocusRequester, play: (List<PI>, Int) -> 
     val cur = if (bs.season in seasons) bs.season else (last?.optInt("season", -1)?.takeIf { it in seasons } ?: seasons.firstOrNull() ?: 0)
     var sd by remember(x.id) { mutableStateOf(0) }
     var epMenu by remember { mutableStateOf<Ep?>(null) }
+    var open by remember(x.id) { mutableStateOf(false) }
+    var reFocus by remember { mutableStateOf(0) }
+    val btnFr = remember { FocusRequester() }
+    val seasonFr = remember { FocusRequester() }
     val shown = eps.filter { it.season == cur }
+    val fracs = remember(shown, sd, rt) { st.fractions(shown.map { "ep:${it.id}" }) }
     val ls = rememberLazyListState()
     val fav = bs.fv >= 0 && st.isFav(x)
-    val rows = seasons.chunked(5)
-    val epBase = 4 + rows.size   // posición del primer capítulo dentro de la lista que se desplaza
+    val epBase = 4 + (if (open) 1 else 0)   // posición del primer capítulo dentro de la lista que se desplaza
     LaunchedEffect(cur, eps.size, rt) { val k = shown.indexOfFirst { it.id == lastEp }; if (rt > 0 && k >= 0) ls.scrollToItem(epBase + k) }
+    LaunchedEffect(reFocus) { if (reFocus > 0) { delay(80); runCatching { btnFr.requestFocus() } } }
     fun queue() = eps.map { PI("${x.name} T${it.season}E${it.num} ${it.title}", api.url("series", it.id, it.ext), "ep:${it.id}", false, x, it.season, it.id) }
 
-    // Todo el panel se desplaza hacia abajo: datos, botones, TODAS las temporadas y luego los capítulos
     LazyColumn(Modifier.fillMaxSize(), ls, contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -446,18 +456,23 @@ fun SeriesPane(b: BCtx, x: Item, epFr: FocusRequester, play: (List<PI>, Int) -> 
         if (info == null) item { Text("Cargando capítulos…", color = Ui.dim) }
         else if (eps.isEmpty()) item { Text("Esta serie no trae capítulos", color = Ui.dim) }
         else {
-            item { Text("Temporadas (${seasons.size})", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Ui.dim) }
-            items(rows) { r ->
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    r.forEach { n -> Chip(if (n == 0) "Esp." else "$n", sel = n == cur, m = Modifier.weight(1f)) { bs.season = n } }
-                    repeat(5 - r.size) { Spacer(Modifier.weight(1f)) }
+            // Despliegue de temporadas: se abre aquí mismo y su lista se desplaza hasta la última temporada
+            item { Chip("Temporada ${if (cur == 0) "Especiales" else cur.toString()}   " + (if (open) "▴" else "▾") + "   (${seasons.size})", sel = open, m = Modifier.focusRequester(btnFr)) { open = !open } }
+            if (open) item {
+                val ss = rememberLazyListState(initialFirstVisibleItemIndex = maxOf(seasons.indexOf(cur) - 2, 0))
+                LaunchedEffect(Unit) { delay(80); runCatching { seasonFr.requestFocus() } }
+                LazyColumn(Modifier.fillMaxWidth().heightIn(max = 250.dp).clip(RoundedCornerShape(14.dp)).background(Ui.s2).padding(8.dp), ss, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    itemsIndexed(seasons) { _, n ->
+                        Chip((if (n == cur) "● " else "") + (if (n == 0) "Especiales" else "Temporada $n"), sel = n == cur,
+                            m = Modifier.fillMaxWidth().then(if (n == cur) Modifier.focusRequester(seasonFr) else Modifier)) { bs.season = n; open = false; reFocus++ }
+                    }
                 }
             }
-            item { Text("Temporada $cur · ${shown.size} capítulos", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Ui.dim) }
+            item { Text("Temporada ${if (cur == 0) "Especiales" else cur.toString()} · ${shown.size} capítulos", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Ui.dim) }
             items(shown) { e ->
                 val k = "ep:${e.id}"
-                val mark = if (sd < 0) "" else if (st.seen(k)) "✓" else if (st.pos(k) > 0) "◐" else ""
-                EpisodeRow(e, mark, if (e.id == lastEp) Modifier.focusRequester(epFr) else Modifier, { epMenu = e }) { play(queue(), eps.indexOf(e)) }
+                val seenNow = sd >= 0 && st.seen(k)
+                EpisodeRow(e, fracs[k] ?: 0f, seenNow, if (e.id == lastEp) Modifier.focusRequester(epFr) else Modifier, { epMenu = e }) { play(queue(), eps.indexOf(e)) }
             }
         }
     }
@@ -471,11 +486,31 @@ fun SeriesPane(b: BCtx, x: Item, epFr: FocusRequester, play: (List<PI>, Int) -> 
 }
 
 @Composable
-fun EpisodeRow(e: Ep, mark: String, m: Modifier, onLong: () -> Unit, onClick: () -> Unit) {
-    Row(m.fillMaxWidth().tv(RoundedCornerShape(10.dp), onLong, onClick).background(Ui.s2).padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text("E${e.num}", fontSize = 12.sp, color = Ui.dim, modifier = Modifier.width(38.dp))
+fun StatusRing(frac: Float, seen: Boolean, dia: Dp = 22.dp) {
+    val green = Color(0xFF3DDC6B); val yellow = Color(0xFFFFC857)
+    Box(Modifier.size(dia), contentAlignment = Alignment.Center) {
+        Canvas(Modifier.fillMaxSize()) {
+            val sw = 3.dp.toPx()
+            val d = this.size.minDimension - sw
+            val tl = Offset(sw / 2, sw / 2)
+            val sz = Size(d, d)
+            drawArc(Color(0x55FFFFFF), 0f, 360f, false, tl, sz, style = Stroke(sw))
+            if (seen) drawArc(green, 0f, 360f, false, tl, sz, style = Stroke(sw))
+            else if (frac > 0f) drawArc(yellow, -90f, 360f * frac, false, tl, sz, style = Stroke(sw, cap = StrokeCap.Round))
+        }
+        if (seen) Text("✓", fontSize = 11.sp, color = green, fontWeight = FontWeight.Bold)
+    }
+}
+
+// Círculo del capítulo: gris = sin ver, amarillo que se va llenando = viéndolo, verde con ✓ = visto completo
+@Composable
+fun EpisodeRow(e: Ep, frac: Float, seen: Boolean, m: Modifier, onLong: () -> Unit, onClick: () -> Unit) {
+    Row(m.fillMaxWidth().tv(RoundedCornerShape(10.dp), onLong, onClick).background(Ui.s2).padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        StatusRing(frac, seen)
+        Text("E${e.num}", fontSize = 12.sp, color = Ui.dim, modifier = Modifier.width(34.dp))
         Text(e.title.ifEmpty { "Capítulo ${e.num}" }, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-        Text(mark, color = Ui.acc)
+        if (!seen && frac > 0f) Text("${(frac * 100).toInt()}%", fontSize = 11.sp, color = Color(0xFFFFC857))
     }
 }
 
