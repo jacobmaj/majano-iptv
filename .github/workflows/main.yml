@@ -11,16 +11,41 @@ jobs:
         with: { distribution: temurin, java-version: 17 }
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: "8.9" }
-      - name: Llave de firma
+      - name: Número de versión
+        run: echo "VC=$(( $(date +%s) / 60 ))" >> $GITHUB_ENV
+      - name: Revisar llave de firma
         env:
           KS_B64: ${{ secrets.KEYSTORE_B64 }}
-        run: echo "$KS_B64" | base64 -d > app/majano.jks
-      - run: gradle assembleRelease
+          KS_PASS: ${{ secrets.KS_PASS }}
+        run: |
+          fallo() { echo "::error::$1"; exit 1; }
+          [ -n "$KS_B64" ] || fallo "Falta el secreto KEYSTORE_B64 (Settings > Secrets and variables > Actions)"
+          [ -n "$KS_PASS" ] || fallo "Falta el secreto KS_PASS (Settings > Secrets and variables > Actions)"
+          echo "$KS_B64" | tr -d '[:space:]' | base64 -d > app/majano.jks || fallo "KEYSTORE_B64 no es un base64 válido: vuelve a copiarlo completo"
+          keytool -list -keystore app/majano.jks -storepass:env KS_PASS -alias majano || fallo "La llave no abre: revisa que KS_PASS sea la contraseña correcta, que el alias sea 'majano' y que KEYSTORE_B64 esté completo"
+      - name: Compilar APK
         env:
           KS_PASS: ${{ secrets.KS_PASS }}
-      - name: Publicar APK
+        run: |
+          set -o pipefail
+          gradle assembleRelease --stacktrace 2>&1 | tee build.log
+      - name: Resumen del error
+        if: failure()
+        run: |
+          [ -f build.log ] || exit 0
+          {
+            echo '### Error de compilación'
+            echo '```'
+            grep -E '^e: ' build.log | head -30 || true
+            grep -A15 'What went wrong' build.log | head -40 || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Publicar APK y datos de actualización
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           cp app/build/outputs/apk/release/*.apk majano-iptv.apk
-          gh release create "v${{ github.run_number }}" majano-iptv.apk --title "v${{ github.run_number }}" --latest
+          SHA=$(sha256sum majano-iptv.apk | cut -d' ' -f1)
+          VN=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)
+          echo "{\"versionCode\":$VC,\"versionName\":\"$VN\",\"sha256\":\"$SHA\"}" > version.json
+          gh release create "v${{ github.run_number }}-${{ github.run_attempt }}" majano-iptv.apk version.json --title "v$VN (${{ github.run_number }})" --latest
