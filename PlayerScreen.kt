@@ -179,6 +179,9 @@ fun PlayerScreen(q: List<PI>, start: Int, st: Store, api: Api, back: () -> Unit)
     var quality by remember { mutableStateOf(st.quality) }
     var res by remember { mutableStateOf("") }
     var banner by remember { mutableStateOf(false) }
+    var note by remember { mutableStateOf("") }
+    val stalls = remember { ArrayList<Long>() }
+    val ready = remember { BooleanArray(1) }
     var posMs by remember { mutableStateOf(0L) }
     var durMs by remember { mutableStateOf(0L) }
     var bufMs by remember { mutableStateOf(0L) }
@@ -219,6 +222,7 @@ fun PlayerScreen(q: List<PI>, start: Int, st: Store, api: Api, back: () -> Unit)
     fun seek(ms: Long) {
         if (!cur.live) { ex.seekTo((ex.currentPosition + ms).coerceAtLeast(0)); msg = if (ms > 0) "⏩ ${ms / 1000}s" else "⏪ ${-ms / 1000}s" }
     }
+    fun applyQ() { val (w2, h2) = qDims(quality); ex.trackSelectionParameters = ex.trackSelectionParameters.buildUpon().setMaxVideoSize(w2, h2).build() }
     fun external(c: PI) {
         ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse(c.url), "video/*").putExtra("title", c.title), "Abrir con"))
     }
@@ -227,6 +231,13 @@ fun PlayerScreen(q: List<PI>, start: Int, st: Store, api: Api, back: () -> Unit)
         val l = object : Player.Listener {
             override fun onPlaybackStateChanged(s: Int) {
                 buf = s == Player.STATE_BUFFERING
+                if (s == Player.STATE_BUFFERING && ready[0] && st.saver) {   // modo ahorro: si se corta varias veces, baja la calidad sola
+                    val now = System.currentTimeMillis()
+                    stalls.add(now); stalls.removeAll { now - it > 60_000 }
+                    val adaptive = tracks.groups.filter { it.type == C.TRACK_TYPE_VIDEO }.sumOf { it.length } > 1
+                    if (stalls.size >= 3 && adaptive && quality < 3) { quality += 1; applyQ(); stalls.clear(); note = "Modo ahorro: bajé la calidad a ${QN[quality]} porque la conexión se cortaba" }
+                }
+                if (s == Player.STATE_READY) ready[0] = true
                 if (s == Player.STATE_ENDED) {
                     val c = q[idxS.value]
                     if (c.live) { attempt = attS.value + 1; return }
@@ -266,7 +277,7 @@ fun PlayerScreen(q: List<PI>, start: Int, st: Store, api: Api, back: () -> Unit)
     LaunchedEffect(idx, attempt) {   // carga; en vivo reintenta y a la 3.ª prueba cambia a .ts
         if (st.external) return@LaunchedEffect
         val c = q[idx]
-        if (attempt > 0) delay(1500) else { err = ""; warn = ""; picked = false; autoNext = true; countdown = -1 }
+        if (attempt > 0) delay(1500) else { err = ""; warn = ""; picked = false; autoNext = true; countdown = -1; ready[0] = false; stalls.clear() }
         val u = if (c.live && attempt >= 2) c.url.replace(".m3u8", ".ts") else c.url
         ex.setMediaItem(MediaItem.fromUri(u), if (c.live) 0L else st.pos(c.key))   // reanuda donde lo dejó
         ex.prepare(); ex.playWhenReady = true
@@ -290,6 +301,7 @@ fun PlayerScreen(q: List<PI>, start: Int, st: Store, api: Api, back: () -> Unit)
     LaunchedEffect(countdown > 0) { delay(80); runCatching { if (countdown > 0) nf.requestFocus() else fr.requestFocus() } }
     LaunchedEffect(sleepMin) { if (sleepMin > 0) { delay(sleepMin * 60_000L); ex.playWhenReady = false; back() } }
     LaunchedEffect(idx) { if (q[idx].live) { banner = true; delay(3500); banner = false } }   // aviso al cambiar de canal
+    LaunchedEffect(note) { if (note.isNotEmpty()) { delay(5000); note = "" } }
     LaunchedEffect(msg) { if (msg.isNotEmpty()) { delay(900); msg = "" } }
     LaunchedEffect(num) { if (num.isNotEmpty()) { delay(1800); val n = num.toIntOrNull() ?: 0; num = ""; if (n in 1..q.size) jump(n - 1) } }
     BackHandler { if (panel != 0) panel = 0 else back() }
@@ -327,6 +339,7 @@ fun PlayerScreen(q: List<PI>, start: Int, st: Store, api: Api, back: () -> Unit)
         if (buf) Text("Cargando…", Modifier.align(Alignment.Center), color = Ui.txt)
         if (err.isNotEmpty()) Text(err, Modifier.align(Alignment.Center).padding(24.dp), color = Ui.err)
         if (warn.isNotEmpty()) Text(warn, Modifier.align(Alignment.TopCenter).padding(24.dp), color = Color(0xFFFFC857), fontSize = 14.sp)
+        if (note.isNotEmpty()) Text(note, Modifier.align(Alignment.TopCenter).padding(top = 70.dp, start = 24.dp, end = 24.dp), color = Color(0xFFFFC857), fontSize = 14.sp)
         if (num.isNotEmpty()) Text("Canal $num", Modifier.align(Alignment.TopEnd).padding(32.dp), fontSize = 36.sp)
         else if (msg.isNotEmpty()) Text(msg, Modifier.align(Alignment.TopCenter).padding(top = 40.dp), fontSize = 28.sp)
         if (show) Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()

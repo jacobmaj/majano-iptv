@@ -45,22 +45,29 @@ import androidx.compose.ui.window.Dialog
 import coil.compose.SubcomposeAsyncImage
 import kotlinx.coroutines.delay
 
+data class Theme(val name: String, val acc: Color, val acc2: Color, val bg: Color, val s1: Color, val s2: Color, val s3: Color)
+
 object Ui {
-    var bg by mutableStateOf(Color(0xFF0A0E17)); var s1 by mutableStateOf(Color(0xFF111827))
-    var s2 by mutableStateOf(Color(0xFF1A2236)); var s3 by mutableStateOf(Color(0xFF263049))
-    var acc by mutableStateOf(Color(0xFF4DA3FF)); var acc2 by mutableStateOf(Color(0xFF7A5CFF))
+    var bg by mutableStateOf(Color(0xFF06130E)); var s1 by mutableStateOf(Color(0xFF0D2119))
+    var s2 by mutableStateOf(Color(0xFF133025)); var s3 by mutableStateOf(Color(0xFF1B4334))
+    var acc by mutableStateOf(Color(0xFFE2B94B)); var acc2 by mutableStateOf(Color(0xFF2E8B63))
     var textScale by mutableStateOf(1f)
-    val txt = Color(0xFFE8ECF4); val dim = Color(0xFF8A94A8); val err = Color(0xFFFF6B6B)
+    val txt = Color(0xFFEFF3EC); val dim = Color(0xFF93A69B); val err = Color(0xFFFF6B6B)
+    val gold = Color(0xFFE2B94B); val goldL = Color(0xFFF6DE8F)
     val grad: Brush get() = Brush.horizontalGradient(listOf(acc2, acc))
+    private val navy = listOf(Color(0xFF0A0E17), Color(0xFF111827), Color(0xFF1A2236), Color(0xFF263049))
     val themes = listOf(
-        "Azul" to (Color(0xFF4DA3FF) to Color(0xFF7A5CFF)), "Verde" to (Color(0xFF3DDC97) to Color(0xFF5B8CFF)),
-        "Morado" to (Color(0xFFB57CFF) to Color(0xFFFF5FA8)), "Naranja" to (Color(0xFFFFA94D) to Color(0xFFFF5F6D)),
-        "Rosa" to (Color(0xFFFF6FAE) to Color(0xFF8F6CFF)))
+        Theme("Esmeralda y oro", Color(0xFFE2B94B), Color(0xFF2E8B63), Color(0xFF06130E), Color(0xFF0D2119), Color(0xFF133025), Color(0xFF1B4334)),
+        Theme("Azul", Color(0xFF4DA3FF), Color(0xFF7A5CFF), navy[0], navy[1], navy[2], navy[3]),
+        Theme("Verde", Color(0xFF3DDC97), Color(0xFF5B8CFF), navy[0], navy[1], navy[2], navy[3]),
+        Theme("Morado", Color(0xFFB57CFF), Color(0xFFFF5FA8), navy[0], navy[1], navy[2], navy[3]),
+        Theme("Naranja", Color(0xFFFFA94D), Color(0xFFFF5F6D), navy[0], navy[1], navy[2], navy[3]),
+        Theme("Rosa", Color(0xFFFF6FAE), Color(0xFF8F6CFF), navy[0], navy[1], navy[2], navy[3]))
     fun apply(theme: Int, oled: Boolean, scale: Int) {
-        val p = themes[theme.coerceIn(0, themes.lastIndex)].second
-        acc = p.first; acc2 = p.second
+        val t = themes[theme.coerceIn(0, themes.lastIndex)]
+        acc = t.acc; acc2 = t.acc2
         if (oled) { bg = Color(0xFF000000); s1 = Color(0xFF0B0B10); s2 = Color(0xFF15151D); s3 = Color(0xFF23232F) }
-        else { bg = Color(0xFF0A0E17); s1 = Color(0xFF111827); s2 = Color(0xFF1A2236); s3 = Color(0xFF263049) }
+        else { bg = t.bg; s1 = t.s1; s2 = t.s2; s3 = t.s3 }
         textScale = when (scale) { 1 -> 1.15f; 2 -> 1.3f; else -> 1f }
     }
 }

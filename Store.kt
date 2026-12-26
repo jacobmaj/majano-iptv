@@ -48,6 +48,8 @@ class Store(c: Context) {
     var theme: Int get() = sp.getInt("theme", 0); set(v) { sp.edit().putInt("theme", v).apply() }
     var oled: Boolean get() = sp.getBoolean("oled", false); set(v) { sp.edit().putBoolean("oled", v).apply() }
     var uiScale: Int get() = sp.getInt("uiscale", 0); set(v) { sp.edit().putInt("uiscale", v).apply() }
+    var saver: Boolean get() = sp.getBoolean("saver", true); set(v) { sp.edit().putBoolean("saver", v).apply() }
+    var openDirect: Boolean get() = sp.getBoolean("direct", true); set(v) { sp.edit().putBoolean("direct", v).apply() }
     var parental: Boolean get() = sp.getBoolean("parental", true); set(v) { sp.edit().putBoolean("parental", v).apply() }
     var active: Int get() = sp.getInt("active", 0); set(v) { sp.edit().putInt("active", v).apply() }
 
@@ -133,8 +135,8 @@ class Store(c: Context) {
     }
 
     // ---- favoritos / historial ----
-    private fun toJ(i: Item) = JSONObject().put("id", i.id).put("name", i.name).put("icon", i.icon).put("cat", i.cat).put("kind", i.kind).put("ext", i.ext).put("plot", i.plot).put("url", i.url).put("arch", i.arch)
-    private fun fromJ(o: JSONObject) = Item(o.getString("id"), o.getString("name"), o.getString("icon"), o.getString("cat"), o.getString("kind"), o.getString("ext"), o.getString("plot"), o.optString("url"), o.optBoolean("arch"))
+    private fun toJ(i: Item) = JSONObject().put("id", i.id).put("name", i.name).put("icon", i.icon).put("cat", i.cat).put("kind", i.kind).put("ext", i.ext).put("plot", i.plot).put("url", i.url).put("arch", i.arch).put("added", i.added).put("rating", i.rating.toDouble()).put("year", i.year)
+    private fun fromJ(o: JSONObject) = Item(o.getString("id"), o.getString("name"), o.getString("icon"), o.getString("cat"), o.getString("kind"), o.getString("ext"), o.getString("plot"), o.optString("url"), o.optBoolean("arch"), o.optLong("added"), o.optDouble("rating", 0.0).toFloat(), o.optInt("year"))
     private fun list(k: String, kind: String): List<Item> {
         val o = obj(k)
         return o.keys().asSequence().map { o.getJSONObject(it) }.filter { it.getString("kind") == kind }.sortedByDescending { it.optLong("t") }.map { fromJ(it) }.toList()
@@ -158,6 +160,13 @@ class Store(c: Context) {
         val a = obj("pos").optJSONArray(k) ?: return 0f
         val d = a.optLong(1)
         return if (d > 0) (a.optLong(0).toFloat() / d).coerceIn(0f, 1f) else 0f
+    }
+    fun fractions(keys: List<String>): Map<String, Float> {
+        val o = obj("pos")
+        return keys.associateWith { k ->
+            val a = o.optJSONArray(k); val d = a?.optLong(1) ?: 0L
+            if (a != null && d > 0) (a.optLong(0).toFloat() / d).coerceIn(0f, 1f) else 0f
+        }
     }
     fun seen(k: String) = sp.getStringSet(uks("seen"), emptySet())!!.contains(k)
     fun setSeen(k: String, b: Boolean) {
