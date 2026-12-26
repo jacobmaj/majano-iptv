@@ -11,8 +11,6 @@ jobs:
         with: { distribution: temurin, java-version: 17 }
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: "8.9" }
-      - name: Número de versión
-        run: echo "VC=$(( $(date +%s) / 60 ))" >> $GITHUB_ENV
       - name: Llave de firma
         env:
           KS_B64: ${{ secrets.KEYSTORE_B64 }}
@@ -20,12 +18,9 @@ jobs:
       - run: gradle assembleRelease
         env:
           KS_PASS: ${{ secrets.KS_PASS }}
-      - name: Publicar APK y datos de actualización
+      - name: Publicar APK
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           cp app/build/outputs/apk/release/*.apk majano-iptv.apk
-          SHA=$(sha256sum majano-iptv.apk | cut -d' ' -f1)
-          VN=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)
-          echo "{\"versionCode\":$VC,\"versionName\":\"$VN\",\"sha256\":\"$SHA\"}" > version.json
-          gh release create "v${{ github.run_number }}" majano-iptv.apk version.json --title "v${{ github.run_number }}" --latest
+          gh release create "v${{ github.run_number }}" majano-iptv.apk --title "v${{ github.run_number }}" --latest
