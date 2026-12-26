@@ -7,8 +7,12 @@ import java.net.HttpURLConnection
 import java.net.URL
 import kotlin.concurrent.thread
 
-data class Item(val id: String, val name: String, val icon: String, val cat: String, val kind: String, val ext: String = "mp4", val plot: String = "", val url: String = "", val arch: Boolean = false)
+data class Item(val id: String, val name: String, val icon: String, val cat: String, val kind: String, val ext: String = "mp4", val plot: String = "", val url: String = "", val arch: Boolean = false, val added: Long = 0L, val rating: Float = 0f, val year: Int = 0)
 data class Ep(val id: String, val title: String, val season: Int, val num: Int, val ext: String, val plot: String)
+
+data class Account(val status: String, val exp: Long?, val active: Int, val max: Int, val trial: Boolean)
+fun yearOf(rel: String, name: String): Int =
+    rel.take(4).toIntOrNull()?.takeIf { it in 1900..2100 } ?: Regex("\\((\\d{4})\\)").find(name)?.groupValues?.get(1)?.toIntOrNull() ?: 0
 
 data class Epg(val title: String, val desc: String, val start: Long, val end: Long, val startStr: String = "", val archive: Boolean = false)
 data class Info(val plot: String = "", val year: String = "", val rating: String = "", val genre: String = "", val duration: String = "", val cast: String = "", val director: String = "") {
@@ -52,6 +56,14 @@ class Api(url: String, val u: String, val p: String, private val dir: File) {
         if (force) { mem.clear(); all = null; dir.listFiles()?.forEach { it.delete() } }
         return mem.getOrPut(kind) { if (m3u) m3uCat(kind) else cats(kind) to items(kind) }
     }
+    // Caducidad de la cuenta y conexiones (Xtream)
+    fun account(): Account? {
+        if (m3u) return null
+        val ui = JSONObject(get("")).optJSONObject("user_info") ?: return null
+        return Account(ui.s("status"), ui.s("exp_date").toLongOrNull(), ui.s("active_cons").toIntOrNull() ?: 0, ui.s("max_connections").toIntOrNull() ?: 0, ui.s("is_trial") == "1")
+    }
+    // Solo las clasificaciones (ligero): para la pantalla de inicio
+    fun categories(kind: String): Map<String, String> = if (m3u) catalog(kind).first else (mem[kind]?.first ?: cats(kind))
     fun clearCache() { mem.clear(); all = null; epgCache.clear(); dir.listFiles()?.forEach { it.delete() } }
     fun adultIds(kind: String): Set<String> = mem[kind]?.first?.filter { ADULT.containsMatchIn(it.value) }?.keys ?: emptySet()
 
@@ -66,7 +78,9 @@ class Api(url: String, val u: String, val p: String, private val dir: File) {
             val o = a.getJSONObject(it)
             val s = kind == "series"
             Item(o.s(if (s) "series_id" else "stream_id"), o.s("name"), o.s(if (s) "cover" else "stream_icon"), o.s("category_id"), kind,
-                o.s("container_extension").ifEmpty { "mp4" }, o.s("plot"), "", kind == "live" && o.s("tv_archive") == "1")
+                o.s("container_extension").ifEmpty { "mp4" }, o.s("plot"), "", kind == "live" && o.s("tv_archive") == "1",
+                o.s(if (s) "last_modified" else "added").toLongOrNull() ?: 0L, o.s("rating").toFloatOrNull() ?: 0f,
+                yearOf(o.s("releaseDate").ifEmpty { o.s("release_date") }.ifEmpty { o.s("year") }, o.s("name")))
         }
     }
 

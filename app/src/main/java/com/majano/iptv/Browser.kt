@@ -60,6 +60,10 @@ class BrowseState {
     var fv by mutableStateOf(0)
     var hv by mutableStateOf(0)
     var returned by mutableStateOf(0)
+    var sort by mutableStateOf(0)                 // 0 proveedor, 1 A–Z, 2 Z–A, 3 recientes, 4 año, 5 calificación
+    var onlyNew by mutableStateOf(false)          // solo lo agregado en los últimos 7 días
+    var jump by mutableStateOf<Char?>(null)       // letra pedida en el índice A–Z
+    var auto by mutableStateOf(false)             // reproducir directo al abrir (último canal)
     val list = LazyListState()
     val grid = LazyGridState()
     val cats = LazyListState()
@@ -82,10 +86,19 @@ fun Browser(kind: String, bs: BrowseState, api: Api, st: Store, active: Boolean,
     val hidden = remember(bs.hv) { st.hidden(kind) }
     val hiddenI = remember(bs.hv) { st.hiddenItems(kind) }
     val blocked = remember(d, bs.hv) { hidden + (if (st.parental) api.adultIds(kind) else emptySet()) }
-    val items = remember(d, bs.cat, bs.q, bs.fv, blocked, hiddenI) {
+    val items = remember(d, bs.cat, bs.q, bs.fv, blocked, hiddenI, bs.sort, bs.onlyNew) {
         if (d == null) emptyList() else {
             val base = when (bs.cat) { "#fav" -> st.favs(kind); "#seen" -> st.history(kind); null -> d.second; else -> d.second.filter { it.cat == bs.cat } }
-            base.filter { it.cat !in blocked && it.id !in hiddenI && (bs.q.isBlank() || it.name.contains(bs.q, true)) }
+            val f = base.filter { it.cat !in blocked && it.id !in hiddenI && (bs.q.isBlank() || it.name.contains(bs.q, true)) }
+            val g = if (bs.onlyNew) { val limit = System.currentTimeMillis() / 1000 - 7 * 86400; f.filter { it.added >= limit } } else f
+            when (bs.sort) {
+                1 -> g.map { normKey(it.name) to it }.sortedBy { it.first }.map { it.second }
+                2 -> g.map { normKey(it.name) to it }.sortedByDescending { it.first }.map { it.second }
+                3 -> g.sortedByDescending { it.added }
+                4 -> g.sortedByDescending { it.year }
+                5 -> g.sortedByDescending { it.rating }
+                else -> g
+            }
         }
     }
     val counts = remember(d) { d?.second?.groupingBy { it.cat }?.eachCount() ?: emptyMap() }
@@ -94,6 +107,7 @@ fun Browser(kind: String, bs: BrowseState, api: Api, st: Store, active: Boolean,
     var catMenu by remember { mutableStateOf<String?>(null) }
     var catchup by remember { mutableStateOf<Item?>(null) }
     var renaming by remember { mutableStateOf<Item?>(null) }
+    var sortDlg by remember { mutableStateOf(false) }
     val selFr = remember { FocusRequester() }
     val epFr = remember { FocusRequester() }
     val catFr = remember { FocusRequester() }
@@ -141,6 +155,23 @@ fun Browser(kind: String, bs: BrowseState, api: Api, st: Store, active: Boolean,
             }
         }
 
+        // Abrir directo: al iniciar la app reproduce el último canal
+        LaunchedEffect(d, bs.auto) { if (bs.auto && d != null && active) { bs.auto = false; bs.sel?.let { playLive(it) } } }
+        // Índice A–Z: salta a la primera letra pedida (ordena A–Z si hace falta)
+        LaunchedEffect(bs.jump, items) {
+            val c = bs.jump ?: return@LaunchedEffect
+            if (bs.sort != 1) return@LaunchedEffect
+            val i = items.indexOfFirst { firstKey(it.name) == c }
+            if (i >= 0) runCatching { if (kind == "live") bs.list.scrollToItem(i) else bs.grid.scrollToItem(i) }
+            bs.jump = null
+        }
+        if (sortDlg) {
+            val acts = ArrayList<Pair<String, () -> Unit>>()
+            SORT_NAMES.forEachIndexed { i, n -> acts += act((if (bs.sort == i) "● " else "") + n) { bs.sort = i } }
+            acts += act((if (bs.onlyNew) "● " else "") + "Solo novedades de la semana") { bs.onlyNew = !bs.onlyNew }
+            ActionDialog("Ordenar y filtrar", acts, focus = bs.sort) { sortDlg = false }
+        }
+
         val sel = bs.sel
         if (compact && bs.detail && sel != null) {
             Column(Modifier.fillMaxSize()) {
@@ -149,7 +180,7 @@ fun Browser(kind: String, bs: BrowseState, api: Api, st: Store, active: Boolean,
             }
         } else if (compact) {
             Column(Modifier.fillMaxSize()) {
-                TopBar(b) { refresh++; Toast.makeText(ctx, "Actualizando contenido del proveedor…", Toast.LENGTH_SHORT).show() }
+                TopBar(b, { sortDlg = true }) { refresh++; Toast.makeText(ctx, "Actualizando contenido del proveedor…", Toast.LENGTH_SHORT).show() }
                 LazyRow(Modifier.padding(horizontal = 8.dp, vertical = 4.dp), bs.cats, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     item { Chip("Todos", sel = bs.cat == null) { bs.cat = null } }
                     item { Chip("★ Favoritos", sel = bs.cat == "#fav") { bs.cat = "#fav" } }
@@ -164,7 +195,7 @@ fun Browser(kind: String, bs: BrowseState, api: Api, st: Store, active: Boolean,
             Row(Modifier.fillMaxSize()) {
                 CatPane(b, catFr, { catMenu = it }, Modifier.width(leftW).fillMaxHeight())
                 Column(Modifier.weight(1f).fillMaxHeight()) {
-                    TopBar(b) { refresh++; Toast.makeText(ctx, "Actualizando contenido del proveedor…", Toast.LENGTH_SHORT).show() }
+                    TopBar(b, { sortDlg = true }) { refresh++; Toast.makeText(ctx, "Actualizando contenido del proveedor…", Toast.LENGTH_SHORT).show() }
                     ItemList(b, selFr, { pick(it) }, { menu = it }, Modifier.weight(1f).fillMaxWidth())
                 }
                 if (bs.sel != null) DetailPane(b, pv, epFr, play, { playLive(it) }, { catchup = it }, Modifier.width(rightW).fillMaxHeight())
@@ -207,14 +238,17 @@ fun Browser(kind: String, bs: BrowseState, api: Api, st: Store, active: Boolean,
 }
 
 @Composable
-fun TopBar(b: BCtx, onRefresh: () -> Unit) {
+fun TopBar(b: BCtx, onSort: () -> Unit, onRefresh: () -> Unit) {
     val bs = b.bs
     val voice = rememberVoice { bs.q = it }
     val name = when (bs.cat) { null -> "Todos"; "#fav" -> "Favoritos"; "#seen" -> "Vistos"; else -> b.d?.first?.get(bs.cat) ?: "" }
     Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(name.ifEmpty { "Sin grupo" }, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-            Text("· ${b.items.size}", fontSize = 12.sp, color = Ui.dim, maxLines = 1)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.weight(1f), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(name.ifEmpty { "Sin grupo" }, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                Text("· ${b.items.size}", fontSize = 12.sp, color = Ui.dim, maxLines = 1)
+            }
+            Chip("⇅ " + SORT_NAMES[bs.sort] + (if (bs.onlyNew) " · Nuevo" else ""), onClick = onSort)
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(bs.q, { bs.q = it }, Modifier.weight(1f), placeholder = { Text("Buscar…", fontSize = 13.sp) }, singleLine = true, textStyle = TextStyle(fontSize = 14.sp))
@@ -264,22 +298,27 @@ fun ItemList(b: BCtx, selFr: FocusRequester, onPick: (Item) -> Unit, onMenu: (It
     val tick = bs.fv
     if (b.d == null) { Box(m, contentAlignment = Alignment.Center) { Text("Cargando…", color = Ui.dim) }; return }
     if (b.items.isEmpty()) { Box(m, contentAlignment = Alignment.Center) { Text("Sin resultados", color = Ui.dim) }; return }
-    if (b.kind == "live") {
-        LazyColumn(m, state = bs.list, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            itemsIndexed(b.items) { i, x ->
-                val s = bs.sel?.id == x.id
-                ChannelRow(i + 1, x, s, tick >= 0 && b.st.isFav(x), if (s) Modifier.focusRequester(selFr) else Modifier, { onMenu(x) }, if (tick >= 0) b.st.nameOf(x) else x.name, b.api) { onPick(x) }
+    val present = remember(b.items) { b.items.mapTo(HashSet<Char>()) { firstKey(it.name) } }
+    Row(m) {
+        val lm = Modifier.weight(1f).fillMaxHeight()
+        if (b.kind == "live") {
+            LazyColumn(lm, state = bs.list, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                itemsIndexed(b.items) { i, x ->
+                    val s = bs.sel?.id == x.id
+                    ChannelRow(i + 1, x, s, tick >= 0 && b.st.isFav(x), if (s) Modifier.focusRequester(selFr) else Modifier, { onMenu(x) }, if (tick >= 0) b.st.nameOf(x) else x.name, b.api) { onPick(x) }
+                }
+            }
+        } else {
+            LazyVerticalGrid(GridCells.Adaptive((96 * Ui.textScale).dp), lm, state = bs.grid, contentPadding = PaddingValues(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                items(b.items) { x ->
+                    val s = bs.sel?.id == x.id
+                    PosterCard(x, s, tick >= 0 && b.st.isFav(x), if (bs.cat == "#seen") b.st.progressOf(x) else 0f,
+                        if (s) Modifier.focusRequester(selFr) else Modifier, { onMenu(x) }, if (tick >= 0) b.st.nameOf(x) else x.name) { onPick(x) }
+                }
             }
         }
-    } else {
-        LazyVerticalGrid(GridCells.Adaptive((96 * Ui.textScale).dp), m, state = bs.grid, contentPadding = PaddingValues(12.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            items(b.items) { x ->
-                val s = bs.sel?.id == x.id
-                PosterCard(x, s, tick >= 0 && b.st.isFav(x), if (bs.cat == "#seen") b.st.progressOf(x) else 0f,
-                    if (s) Modifier.focusRequester(selFr) else Modifier, { onMenu(x) }, if (tick >= 0) b.st.nameOf(x) else x.name) { onPick(x) }
-            }
-        }
+        if (b.items.size > 40) AzIndex(present, { c -> bs.jump = c; if (bs.sort != 1) bs.sort = 1 }, Modifier.fillMaxHeight())
     }
 }
 
@@ -427,8 +466,10 @@ fun SeriesPane(b: BCtx, x: Item, epFr: FocusRequester, play: (List<PI>, Int) -> 
     val fracs = remember(shown, sd, rt) { st.fractions(shown.map { "ep:${it.id}" }) }
     val ls = rememberLazyListState()
     val fav = bs.fv >= 0 && st.isFav(x)
-    val epBase = 4 + (if (open) 1 else 0)   // posición del primer capítulo dentro de la lista que se desplaza
+    val epBase = 4 + (if (open) seasons.size else 0)   // posición del primer capítulo dentro de la lista que se desplaza
     LaunchedEffect(cur, eps.size, rt) { val k = shown.indexOfFirst { it.id == lastEp }; if (rt > 0 && k >= 0) ls.scrollToItem(epBase + k) }
+    LaunchedEffect(open) { if (open) { ls.scrollToItem(maxOf(2, 3 + seasons.indexOf(cur).coerceAtLeast(0) - 1)); delay(120); runCatching { seasonFr.requestFocus() } } }
+    BackHandler(enabled = open) { open = false; reFocus++ }
     LaunchedEffect(reFocus) { if (reFocus > 0) { delay(80); runCatching { btnFr.requestFocus() } } }
     fun queue() = eps.map { PI("${x.name} T${it.season}E${it.num} ${it.title}", api.url("series", it.id, it.ext), "ep:${it.id}", false, x, it.season, it.id) }
 
@@ -458,14 +499,11 @@ fun SeriesPane(b: BCtx, x: Item, epFr: FocusRequester, play: (List<PI>, Int) -> 
         else {
             // Despliegue de temporadas: se abre aquí mismo y su lista se desplaza hasta la última temporada
             item { Chip("Temporada ${if (cur == 0) "Especiales" else cur.toString()}   " + (if (open) "▴" else "▾") + "   (${seasons.size})", sel = open, m = Modifier.focusRequester(btnFr)) { open = !open } }
-            if (open) item {
-                val ss = rememberLazyListState(initialFirstVisibleItemIndex = maxOf(seasons.indexOf(cur) - 2, 0))
-                LaunchedEffect(Unit) { delay(80); runCatching { seasonFr.requestFocus() } }
-                LazyColumn(Modifier.fillMaxWidth().heightIn(max = 250.dp).clip(RoundedCornerShape(14.dp)).background(Ui.s2).padding(8.dp), ss, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    itemsIndexed(seasons) { _, n ->
-                        Chip((if (n == cur) "● " else "") + (if (n == 0) "Especiales" else "Temporada $n"), sel = n == cur,
-                            m = Modifier.fillMaxWidth().then(if (n == cur) Modifier.focusRequester(seasonFr) else Modifier)) { bs.season = n; open = false; reFocus++ }
-                    }
+            // Las temporadas se despliegan como filas de la MISMA lista que se desplaza (igual que los capítulos): se baja hasta la última
+            if (open) items(seasons) { n ->
+                Box(Modifier.fillMaxWidth().padding(start = 14.dp)) {
+                    Chip((if (n == cur) "● " else "") + (if (n == 0) "Especiales" else "Temporada $n"), sel = n == cur,
+                        m = Modifier.fillMaxWidth().then(if (n == cur) Modifier.focusRequester(seasonFr) else Modifier)) { bs.season = n; open = false; reFocus++ }
                 }
             }
             item { Text("Temporada ${if (cur == 0) "Especiales" else cur.toString()} · ${shown.size} capítulos", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Ui.dim) }
@@ -538,6 +576,32 @@ fun CatchupDialog(api: Api, x: Item, close: () -> Unit, pick: (Epg) -> Unit) {
                 }
             }
             Chip("Cerrar", m = Modifier.fillMaxWidth(), onClick = close)
+        }
+    }
+}
+
+val SORT_NAMES = listOf("Orden del proveedor", "A–Z", "Z–A", "Recién agregados", "Año (más nuevos)", "Calificación")
+private val MARKS = Regex("\\p{M}+")
+
+// Clave de orden: sin acentos, sin símbolos iniciales como [LAT] o |ES|, en minúsculas
+fun normKey(s: String): String =
+    java.text.Normalizer.normalize(s, java.text.Normalizer.Form.NFD).replace(MARKS, "").trimStart { !it.isLetterOrDigit() }.lowercase()
+
+fun firstKey(s: String): Char {
+    val c = normKey(s).firstOrNull()?.uppercaseChar() ?: return '#'
+    return if (c in 'A'..'Z') c else '#'
+}
+
+// Índice A–Z lateral: toca o enfoca una letra para saltar
+@Composable
+fun AzIndex(present: Set<Char>, onPick: (Char) -> Unit, m: Modifier) {
+    val letters = remember { listOf('#') + ('A'..'Z').toList() }
+    Column(m.width(26.dp).padding(vertical = 4.dp), verticalArrangement = Arrangement.SpaceEvenly, horizontalAlignment = Alignment.CenterHorizontally) {
+        letters.forEach { c ->
+            val on = c in present
+            Box(Modifier.weight(1f).fillMaxWidth().tv(RoundedCornerShape(6.dp)) { if (on) onPick(c) }, contentAlignment = Alignment.Center) {
+                Text(c.toString(), fontSize = 10.sp, fontWeight = FontWeight.Bold, color = if (on) Ui.acc else Ui.dim.copy(alpha = 0.35f))
+            }
         }
     }
 }

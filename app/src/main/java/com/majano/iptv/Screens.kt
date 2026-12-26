@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -76,10 +77,13 @@ fun Login(st: Store, canCancel: Boolean, ok: (Api) -> Unit, cancel: () -> Unit) 
 }
 
 @Composable
-fun Tile(title: String, sub: String, g: List<Color>, m: Modifier, compact: Boolean, onClick: () -> Unit) {
-    Box(m.height(if (compact) 96.dp else 130.dp).tv(RoundedCornerShape(18.dp), onClick = onClick).background(Brush.linearGradient(g)).padding(14.dp)) {
+fun Tile(title: String, sub: String, m: Modifier, compact: Boolean, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(18.dp)
+    Box(m.height(if (compact) 92.dp else 118.dp).tv(shape, onClick = onClick)
+        .background(Brush.linearGradient(listOf(Color(0xCC1B5E43), Color(0xCC082418))))
+        .border(1.dp, Ui.gold.copy(alpha = 0.55f), shape).padding(14.dp)) {
         Column(Modifier.align(Alignment.BottomStart)) {
-            Text(title, fontSize = if (compact) 16.sp else 24.sp, fontWeight = FontWeight.Bold, color = Color.White)
+            Text(title, fontSize = if (compact) 16.sp else 24.sp, fontWeight = FontWeight.Bold, color = Ui.goldL)
             if (!compact) Text(sub, fontSize = 12.sp, color = Color(0xCCFFFFFF))
         }
     }
@@ -98,98 +102,94 @@ fun WideCard(x: Item, name: String, prog: Float, onClick: () -> Unit) {
 }
 
 @Composable
-fun Home(st: Store, a: Api, profiles: List<Profile>, act: Int, open: (String) -> Unit, resume: (Item) -> Unit, pick: (Int) -> Unit,
-         add: () -> Unit, remove: () -> Unit, imported: () -> Unit, search: () -> Unit) {
+fun ExpiryPill(a: Account?) {
+    if (a == null) return
+    val now = System.currentTimeMillis() / 1000
+    val exp = a.exp
+    val (txt, col) = when {
+        exp == null || exp <= 0L -> "Sin vencimiento" to Ui.gold
+        exp <= now -> "Cuenta vencida" to Ui.err
+        else -> {
+            val days = ((exp - now) / 86400).toInt()
+            val date = java.text.SimpleDateFormat("dd/MM/yyyy", java.util.Locale.getDefault()).format(java.util.Date(exp * 1000))
+            (if (days == 0) "Vence hoy ($date)" else "Vence en $days días · $date") to (if (days <= 3) Ui.err else if (days <= 15) Color(0xFFFFC857) else Color(0xFF3DDC6B))
+        }
+    }
+    Row(Modifier.clip(RoundedCornerShape(50)).background(Color(0xAA000000)).padding(horizontal = 12.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Box(Modifier.size(9.dp).clip(CircleShape).background(col))
+        Text(txt + (if (a.max > 0) "  ·  ${a.active}/${a.max} conexiones" else "") + (if (a.trial) "  ·  prueba" else ""), fontSize = 12.sp, color = Ui.txt, maxLines = 1)
+    }
+}
+
+// Clasificaciones del proveedor sobre el fondo del inicio: tocar una abre el listado directamente en esa clasificación
+@Composable
+fun CatRowHome(title: String, kind: String, a: Api, st: Store, openCat: (String, String) -> Unit) {
+    val cats by produceState<Map<String, String>?>(null, kind) { value = withContext(Dispatchers.IO) { runCatching { a.categories(kind) }.getOrNull() ?: emptyMap() } }
+    val c = cats
+    val hide = remember(kind) { st.hidden(kind) }
+    val list = remember(c) { (c ?: emptyMap()).entries.filter { it.key !in hide && !(st.parental && ADULT.containsMatchIn(it.value)) }.toList() }
+    if (c != null && list.isEmpty()) return
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(Modifier.width(4.dp).height(16.dp).background(Ui.gold))
+            Text(title, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Ui.goldL)
+        }
+        if (c == null) Text("Cargando clasificaciones…", fontSize = 12.sp, color = Ui.dim)
+        else LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(list) { e -> Chip(e.value.ifEmpty { "Sin grupo" }) { openCat(kind, e.key) } }
+        }
+    }
+}
+
+@Composable
+fun Home(st: Store, a: Api, open: (String) -> Unit, openCat: (String, String) -> Unit, resume: (Item) -> Unit, search: () -> Unit, settings: () -> Unit) {
     val ctx = LocalContext.current
-    val compact = LocalConfiguration.current.screenWidthDp < 600
-    val sc0 = rememberCoroutineScope()
+    val cfg = LocalConfiguration.current
+    val compact = cfg.screenWidthDp < 600
+    val land = cfg.screenWidthDp >= cfg.screenHeightDp
     val fr = remember { FocusRequester() }
-    var ext by remember { mutableStateOf(st.external) }
-    var par by remember { mutableStateOf(st.parental) }
-    var th by remember { mutableStateOf(st.theme) }
-    var oled by remember { mutableStateOf(st.oled) }
-    var sc by remember { mutableStateOf(st.uiScale) }
-    var flow by remember { mutableStateOf(0) }   // 1 PIN para desactivar, 2 PIN actual, 3 nuevo PIN
-    var newUser by remember { mutableStateOf(false) }
-    var delUser by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { runCatching { fr.requestFocus() } }
-    val expL = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { u ->
-        if (u != null) runCatching { ctx.contentResolver.openOutputStream(u)?.use { it.write(st.export().toByteArray()) } }
-    }
-    val impL = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u ->
-        if (u != null && runCatching { ctx.contentResolver.openInputStream(u)?.use { st.import(it.readBytes().decodeToString()) } }.isSuccess) imported()
-    }
     val rec = remember { st.recent(12).filter { !(st.parental && (ADULT.containsMatchIn(it.name) || it.cat in a.adultIds(it.kind))) } }
     val favs = remember { st.favsAll().filter { !(st.parental && (ADULT.containsMatchIn(it.name) || it.cat in a.adultIds(it.kind))) } }
-    if (flow != 0) key(flow) {
-        PinDialog(when (flow) { 1 -> "PIN para desactivar"; 2 -> "PIN actual"; else -> "Nuevo PIN (mínimo 4 dígitos)" }, { flow = 0 }) { p ->
-            when (flow) {
-                1 -> if (st.checkPin(p)) { st.parental = false; par = false; flow = 0; true } else false
-                2 -> if (st.checkPin(p)) { flow = 3; true } else false
-                else -> if (p.length >= 4) { st.setPin(p); flow = 0; true } else false
-            }
+    val acct by produceState<Account?>(null, a) { value = withContext(Dispatchers.IO) { runCatching { a.account() }.getOrNull() } }
+    LaunchedEffect(acct) {
+        val e = acct?.exp
+        if (e != null && e > 0) {
+            val days = (e - System.currentTimeMillis() / 1000) / 86400
+            if (days in 0..7) Toast.makeText(ctx, "Tu cuenta del proveedor vence en $days días", Toast.LENGTH_LONG).show()
         }
     }
-    if (newUser) TextDialog("Nombre del nuevo usuario", "", { newUser = false }) { n -> if (n.isNotBlank()) { st.addUser(n.trim()); imported() } }
-    if (delUser) ActionDialog("¿Borrar a ${st.userName()} y todos sus datos?", listOf(act("Sí, borrar") { st.removeUser(); imported() })) { delUser = false }
-    Column(Modifier.fillMaxSize().background(Ui.bg).verticalScroll(rememberScrollState()).padding(if (compact) 16.dp else 32.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Image(painterResource(R.drawable.logo), null, Modifier.size(if (compact) 48.dp else 60.dp))
-            Column(Modifier.weight(1f)) {
-                Text("MAJANO", fontSize = 26.sp, fontWeight = FontWeight.ExtraBold, color = Ui.acc)
-                Text((profiles.getOrNull(act)?.name ?: "") + "  ·  " + st.userName(), fontSize = 13.sp, color = Ui.dim, maxLines = 1)
+    Box(Modifier.fillMaxSize().background(Ui.bg)) {
+        Image(painterResource(if (land) R.drawable.bg_home_land else R.drawable.bg_home_port), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0x14000000), Color(0x99020A06)))))
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(if (compact) 14.dp else 28.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Box(Modifier.weight(1f)) { ExpiryPill(acct) }
+                Chip("Buscar", onClick = search)
+                Chip("⚙ Ajustes", onClick = settings)
             }
-            PrimaryBtn("Buscar", onClick = search)
-        }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Tile("Live TV", "Canales en vivo", listOf(Color(0xFF14B8A6), Color(0xFF2563EB)), Modifier.weight(1.2f).focusRequester(fr), compact) { open("live") }
-            Tile("Películas", "Cine y estrenos", listOf(Color(0xFFEC4899), Color(0xFFF59E0B)), Modifier.weight(1f), compact) { open("movie") }
-            Tile("Series", "Temporadas y capítulos", listOf(Color(0xFF8B5CF6), Color(0xFFEC4899)), Modifier.weight(1f), compact) { open("series") }
-        }
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Chip("↻ Actualizar contenido") {
-                Toast.makeText(ctx, "Actualizando contenido del proveedor…", Toast.LENGTH_SHORT).show()
-                sc0.launch {
-                    withContext(Dispatchers.IO) { a.clearCache() }
-                    Toast.makeText(ctx, "Listo: se descargará lo nuevo al abrir Live, Películas o Series", Toast.LENGTH_LONG).show()
-                    imported()
+            Spacer(Modifier.height(if (compact) 24.dp else 70.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Tile("Live TV", "Canales en vivo", Modifier.weight(1.2f).focusRequester(fr), compact) { open("live") }
+                Tile("Películas", "Cine y estrenos", Modifier.weight(1f), compact) { open("movie") }
+                Tile("Series", "Temporadas y capítulos", Modifier.weight(1f), compact) { open("series") }
+            }
+            CatRowHome("Clasificaciones · Canales", "live", a, st, openCat)
+            CatRowHome("Clasificaciones · Películas", "movie", a, st, openCat)
+            CatRowHome("Clasificaciones · Series", "series", a, st, openCat)
+            if (rec.isNotEmpty()) {
+                Text("Continuar viendo", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Ui.goldL)
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    items(rec) { x -> WideCard(x, st.nameOf(x), st.progressOf(x)) { resume(x) } }
                 }
             }
-        }
-        if (rec.isNotEmpty()) {
-            Text("Continuar viendo", fontSize = 16.sp, fontWeight = FontWeight.Bold)
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                items(rec) { x -> WideCard(x, st.nameOf(x), st.progressOf(x)) { resume(x) } }
+            if (favs.isNotEmpty()) {
+                Text("Favoritos", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Ui.goldL)
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    items(favs) { x -> Box(Modifier.width(120.dp)) { PosterCard(x, true, false, 0f, Modifier, {}, st.nameOf(x)) { resume(x) } } }
+                }
             }
-        }
-        if (favs.isNotEmpty()) {
-            Text("Favoritos", fontSize = 16.sp, fontWeight = FontWeight.Bold)
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                items(favs) { x -> Box(Modifier.width(120.dp)) { PosterCard(x, true, false, 0f, Modifier, {}, st.nameOf(x)) { resume(x) } } }
-            }
-        }
-        Text("Ajustes", fontSize = 16.sp, fontWeight = FontWeight.Bold)
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Chip("Color: ${Ui.themes[th].first}") { th = (th + 1) % Ui.themes.size; st.theme = th; Ui.apply(th, oled, sc) }
-            Chip("Fondo negro: " + if (oled) "Sí" else "No") { oled = !oled; st.oled = oled; Ui.apply(th, oled, sc) }
-            Chip("Texto: " + listOf("Normal", "Grande", "Muy grande")[sc]) { sc = (sc + 1) % 3; st.uiScale = sc; Ui.apply(th, oled, sc) }
-            Chip("Reproductor: " + if (ext) "Externo" else "Interno") { ext = !ext; st.external = ext }
-        }
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Chip("Usuario: ${st.userName()} ▸") { st.nextUser(); imported() }
-            Chip("Nuevo usuario") { newUser = true }
-            if (st.uid != 0) Chip("Borrar usuario") { delUser = true }
-            Chip("Control parental: " + if (par) "Sí" else "No") {
-                if (par) { if (st.hasPin()) flow = 1 else { st.parental = false; par = false } } else { st.parental = true; par = true }
-            }
-            Chip(if (st.hasPin()) "Cambiar PIN" else "Crear PIN") { flow = if (st.hasPin()) 2 else 3 }
-        }
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (profiles.size > 1) Chip("Cambiar proveedor ▸") { pick((act + 1) % profiles.size) }
-            Chip("Agregar proveedor", onClick = add)
-            Chip("Quitar proveedor", onClick = remove)
-            Chip("Exportar respaldo") { Toast.makeText(ctx, "El respaldo incluye tu contraseña: guárdalo con cuidado", Toast.LENGTH_LONG).show(); expL.launch("majano-respaldo.json") }
-            Chip("Importar respaldo") { impL.launch(arrayOf("*/*")) }
         }
     }
 }
@@ -229,6 +229,101 @@ fun SearchScreen(api: Api, st: Store, back: () -> Unit, pick: (Item) -> Unit) {
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+fun SettingsGroup(title: String, content: @Composable () -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(Modifier.width(4.dp).height(16.dp).background(Ui.gold))
+            Text(title, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Ui.goldL)
+        }
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) { content() }
+    }
+}
+
+@Composable
+fun SettingsScreen(st: Store, a: Api, profiles: List<Profile>, act: Int, pick: (Int) -> Unit, add: () -> Unit, remove: () -> Unit,
+                   imported: () -> Unit, checkUpdate: () -> Unit, back: () -> Unit) {
+    val ctx = LocalContext.current
+    val sc0 = rememberCoroutineScope()
+    BackHandler { back() }
+    var ext by remember { mutableStateOf(st.external) }
+    var par by remember { mutableStateOf(st.parental) }
+    var th by remember { mutableStateOf(st.theme) }
+    var oled by remember { mutableStateOf(st.oled) }
+    var sc by remember { mutableStateOf(st.uiScale) }
+    var saver by remember { mutableStateOf(st.saver) }
+    var direct by remember { mutableStateOf(st.openDirect) }
+    var flow by remember { mutableStateOf(0) }   // 1 PIN para desactivar, 2 PIN actual, 3 nuevo PIN
+    var newUser by remember { mutableStateOf(false) }
+    var delUser by remember { mutableStateOf(false) }
+    val fr = remember { FocusRequester() }
+    LaunchedEffect(Unit) { delay(150); runCatching { fr.requestFocus() } }
+    val expL = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { u ->
+        if (u != null) runCatching { ctx.contentResolver.openOutputStream(u)?.use { it.write(st.export().toByteArray()) } }
+    }
+    val impL = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u ->
+        if (u != null && runCatching { ctx.contentResolver.openInputStream(u)?.use { st.import(it.readBytes().decodeToString()) } }.isSuccess) imported()
+    }
+    if (flow != 0) key(flow) {
+        PinDialog(when (flow) { 1 -> "PIN para desactivar"; 2 -> "PIN actual"; else -> "Nuevo PIN (mínimo 4 dígitos)" }, { flow = 0 }) { p ->
+            when (flow) {
+                1 -> if (st.checkPin(p)) { st.parental = false; par = false; flow = 0; true } else false
+                2 -> if (st.checkPin(p)) { flow = 3; true } else false
+                else -> if (p.length >= 4) { st.setPin(p); flow = 0; true } else false
+            }
+        }
+    }
+    if (newUser) TextDialog("Nombre del nuevo usuario", "", { newUser = false }) { n -> if (n.isNotBlank()) { st.addUser(n.trim()); imported() } }
+    if (delUser) ActionDialog("¿Borrar a ${st.userName()} y todos sus datos?", listOf(act("Sí, borrar") { st.removeUser(); imported() })) { delUser = false }
+    val ver = runCatching { Updater.currentName(ctx) }.getOrDefault("")
+    Column(Modifier.fillMaxSize().background(Ui.bg).verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Chip("‹ Volver", m = Modifier.focusRequester(fr), onClick = back)
+            Text("Ajustes", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Ui.goldL, modifier = Modifier.weight(1f))
+            Text("Versión $ver", fontSize = 12.sp, color = Ui.dim)
+        }
+        SettingsGroup("Apariencia") {
+            Chip("Color: ${Ui.themes[th.coerceIn(0, Ui.themes.lastIndex)].name}") { th = (th + 1) % Ui.themes.size; st.theme = th; Ui.apply(th, oled, sc) }
+            Chip("Fondo negro: " + if (oled) "Sí" else "No") { oled = !oled; st.oled = oled; Ui.apply(th, oled, sc) }
+            Chip("Texto: " + listOf("Normal", "Grande", "Muy grande")[sc]) { sc = (sc + 1) % 3; st.uiScale = sc; Ui.apply(th, oled, sc) }
+        }
+        SettingsGroup("Reproducción") {
+            Chip("Reproductor: " + if (ext) "Externo" else "Interno") { ext = !ext; st.external = ext }
+            Chip("Modo ahorro automático: " + if (saver) "Sí" else "No") { saver = !saver; st.saver = saver }
+            Chip("Abrir directo en el último canal: " + if (direct) "Sí" else "No") { direct = !direct; st.openDirect = direct }
+        }
+        SettingsGroup("Contenido") {
+            Chip("↻ Actualizar contenido") {
+                Toast.makeText(ctx, "Actualizando contenido del proveedor…", Toast.LENGTH_SHORT).show()
+                sc0.launch {
+                    withContext(Dispatchers.IO) { a.clearCache() }
+                    Toast.makeText(ctx, "Listo: se descargará lo nuevo al abrir Live, Películas o Series", Toast.LENGTH_LONG).show()
+                    imported()
+                }
+            }
+            Chip("Control parental: " + if (par) "Sí" else "No") {
+                if (par) { if (st.hasPin()) flow = 1 else { st.parental = false; par = false } } else { st.parental = true; par = true }
+            }
+            Chip(if (st.hasPin()) "Cambiar PIN" else "Crear PIN") { flow = if (st.hasPin()) 2 else 3 }
+        }
+        SettingsGroup("Usuarios") {
+            Chip("Usuario: ${st.userName()} ▸") { st.nextUser(); imported() }
+            Chip("Nuevo usuario") { newUser = true }
+            if (st.uid != 0) Chip("Borrar usuario") { delUser = true }
+        }
+        SettingsGroup("Proveedor") {
+            if (profiles.size > 1) Chip("Cambiar proveedor ▸") { pick((act + 1) % profiles.size) }
+            Chip("Agregar proveedor", onClick = add)
+            Chip("Quitar proveedor", onClick = remove)
+        }
+        SettingsGroup("Datos y aplicación") {
+            Chip("Exportar respaldo") { Toast.makeText(ctx, "El respaldo incluye tu contraseña: guárdalo con cuidado", Toast.LENGTH_LONG).show(); expL.launch("majano-respaldo.json") }
+            Chip("Importar respaldo") { impL.launch(arrayOf("*/*")) }
+            Chip("Buscar actualización de la app", onClick = checkUpdate)
         }
     }
 }
