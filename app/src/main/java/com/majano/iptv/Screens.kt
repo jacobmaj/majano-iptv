@@ -79,9 +79,9 @@ fun Login(st: Store, canCancel: Boolean, ok: (Api) -> Unit, cancel: () -> Unit) 
 @Composable
 fun Tile(title: String, sub: String, m: Modifier, compact: Boolean, onClick: () -> Unit) {
     val shape = RoundedCornerShape(18.dp)
-    Box(m.height(if (compact) 92.dp else 118.dp).tv(shape, onClick = onClick)
-        .background(Brush.linearGradient(listOf(Color(0xCC1B5E43), Color(0xCC082418))))
-        .border(1.dp, Ui.gold.copy(alpha = 0.55f), shape).padding(14.dp)) {
+    Box(m.height(if (compact) 92.dp else 100.dp).tv(shape, onClick = onClick)
+        .background(Brush.linearGradient(listOf(Color(0x9A1B5E43), Color(0xB3082418))))
+        .border(1.dp, Ui.gold.copy(alpha = 0.60f), shape).padding(14.dp)) {
         Column(Modifier.align(Alignment.BottomStart)) {
             Text(title, fontSize = if (compact) 16.sp else 24.sp, fontWeight = FontWeight.Bold, color = Ui.goldL)
             if (!compact) Text(sub, fontSize = 12.sp, color = Color(0xCCFFFFFF))
@@ -143,11 +143,37 @@ fun CatRowHome(title: String, kind: String, a: Api, st: Store, openCat: (String,
 }
 
 @Composable
-fun Home(st: Store, a: Api, open: (String) -> Unit, openCat: (String, String) -> Unit, resume: (Item) -> Unit, search: () -> Unit, settings: () -> Unit) {
+fun HomeSection(title: String) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Box(Modifier.width(4.dp).height(16.dp).background(Ui.gold))
+        Text(title, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Ui.goldL)
+    }
+}
+
+// Tarjeta compacta de "Continuar viendo" y "Favoritos": imagen, nombre y barra de avance
+@Composable
+fun HomeCard(x: Item, name: String, prog: Float, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(14.dp)
+    Box(Modifier.width(176.dp).height(104.dp).tv(shape, onClick = onClick).background(Color(0xB30A1F16)).border(1.dp, Ui.gold.copy(alpha = 0.40f), shape)) {
+        if (x.kind == "live") Box(Modifier.fillMaxSize().padding(start = 10.dp, end = 10.dp, top = 10.dp, bottom = 34.dp), contentAlignment = Alignment.Center) {
+            Logo(x, Modifier.fillMaxSize().clip(RoundedCornerShape(8.dp)).background(Color(0x14FFFFFF)).padding(4.dp))
+        } else Logo(x, Modifier.fillMaxSize(), ContentScale.Crop)
+        Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xE6020A06)))).padding(horizontal = 10.dp, vertical = 6.dp)) {
+            Text(name, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, color = Ui.goldL, modifier = Modifier.padding(top = 10.dp))
+        }
+        if (prog > 0f) Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(3.dp).background(Color(0x66FFFFFF))) {
+            Box(Modifier.fillMaxWidth(prog).fillMaxHeight().background(Ui.gold))
+        }
+    }
+}
+
+@Composable
+fun Home(st: Store, a: Api, open: (String) -> Unit, resume: (Item) -> Unit, search: () -> Unit, settings: () -> Unit, reload: () -> Unit) {
     val ctx = LocalContext.current
     val cfg = LocalConfiguration.current
     val compact = cfg.screenWidthDp < 600
     val land = cfg.screenWidthDp >= cfg.screenHeightDp
+    val sc0 = rememberCoroutineScope()
     val fr = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { fr.requestFocus() } }
     val rec = remember { st.recent(12).filter { !(st.parental && (ADULT.containsMatchIn(it.name) || it.cat in a.adultIds(it.kind))) } }
@@ -160,35 +186,40 @@ fun Home(st: Store, a: Api, open: (String) -> Unit, openCat: (String, String) ->
             if (days in 0..7) Toast.makeText(ctx, "Tu cuenta del proveedor vence en $days días", Toast.LENGTH_LONG).show()
         }
     }
+    // Actualizar contenido: borra lo guardado y vuelve a pedir todo al proveedor la próxima vez que se abre cada sección
+    val refresh: () -> Unit = {
+        Toast.makeText(ctx, "Actualizando contenido del proveedor…", Toast.LENGTH_SHORT).show()
+        sc0.launch {
+            withContext(Dispatchers.IO) { a.clearCache() }
+            Toast.makeText(ctx, "Listo: se descargará lo nuevo al abrir Live, Películas o Series", Toast.LENGTH_LONG).show()
+            reload()
+        }
+    }
     Box(Modifier.fillMaxSize().background(Ui.bg)) {
         Image(painterResource(if (land) R.drawable.bg_home_land else R.drawable.bg_home_port), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0x14000000), Color(0x99020A06)))))
+        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0x10000000), Color(0x66020A06)))))
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(if (compact) 14.dp else 28.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Box(Modifier.weight(1f)) { ExpiryPill(acct) }
+                if (!compact) Chip("↻ Actualizar contenido", onClick = refresh)
                 Chip("Buscar", onClick = search)
                 Chip("⚙ Ajustes", onClick = settings)
             }
-            Spacer(Modifier.height(if (compact) 24.dp else 70.dp))
+            if (compact) Row(Modifier.horizontalScroll(rememberScrollState())) { Chip("↻ Actualizar contenido", onClick = refresh) }
+            Spacer(Modifier.height(if (compact) 4.dp else 40.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Tile("Live TV", "Canales en vivo", Modifier.weight(1.2f).focusRequester(fr), compact) { open("live") }
                 Tile("Películas", "Cine y estrenos", Modifier.weight(1f), compact) { open("movie") }
                 Tile("Series", "Temporadas y capítulos", Modifier.weight(1f), compact) { open("series") }
             }
-            CatRowHome("Clasificaciones · Canales", "live", a, st, openCat)
-            CatRowHome("Clasificaciones · Películas", "movie", a, st, openCat)
-            CatRowHome("Clasificaciones · Series", "series", a, st, openCat)
+            Spacer(Modifier.height((cfg.screenHeightDp * (if (land) 0.25f else 0.30f)).dp))   // deja ver el emblema del fondo
             if (rec.isNotEmpty()) {
-                Text("Continuar viendo", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Ui.goldL)
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    items(rec) { x -> WideCard(x, st.nameOf(x), st.progressOf(x)) { resume(x) } }
-                }
+                HomeSection("Continuar viendo")
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) { items(rec) { x -> HomeCard(x, st.nameOf(x), st.progressOf(x)) { resume(x) } } }
             }
             if (favs.isNotEmpty()) {
-                Text("Favoritos", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Ui.goldL)
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    items(favs) { x -> Box(Modifier.width(120.dp)) { PosterCard(x, true, false, 0f, Modifier, {}, st.nameOf(x)) { resume(x) } } }
-                }
+                HomeSection("Favoritos")
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) { items(favs) { x -> HomeCard(x, st.nameOf(x), 0f) { resume(x) } } }
             }
         }
     }
@@ -294,17 +325,8 @@ fun SettingsScreen(st: Store, a: Api, profiles: List<Profile>, act: Int, pick: (
         SettingsGroup("Reproducción") {
             Chip("Reproductor: " + if (ext) "Externo" else "Interno") { ext = !ext; st.external = ext }
             Chip("Modo ahorro automático: " + if (saver) "Sí" else "No") { saver = !saver; st.saver = saver }
-            Chip("Abrir directo en el último canal: " + if (direct) "Sí" else "No") { direct = !direct; st.openDirect = direct }
         }
         SettingsGroup("Contenido") {
-            Chip("↻ Actualizar contenido") {
-                Toast.makeText(ctx, "Actualizando contenido del proveedor…", Toast.LENGTH_SHORT).show()
-                sc0.launch {
-                    withContext(Dispatchers.IO) { a.clearCache() }
-                    Toast.makeText(ctx, "Listo: se descargará lo nuevo al abrir Live, Películas o Series", Toast.LENGTH_LONG).show()
-                    imported()
-                }
-            }
             Chip("Control parental: " + if (par) "Sí" else "No") {
                 if (par) { if (st.hasPin()) flow = 1 else { st.parental = false; par = false } } else { st.parental = true; par = true }
             }

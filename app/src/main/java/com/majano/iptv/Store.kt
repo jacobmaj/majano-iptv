@@ -49,7 +49,7 @@ class Store(c: Context) {
     var oled: Boolean get() = sp.getBoolean("oled", false); set(v) { sp.edit().putBoolean("oled", v).apply() }
     var uiScale: Int get() = sp.getInt("uiscale", 0); set(v) { sp.edit().putInt("uiscale", v).apply() }
     var saver: Boolean get() = sp.getBoolean("saver", true); set(v) { sp.edit().putBoolean("saver", v).apply() }
-    var openDirect: Boolean get() = sp.getBoolean("direct", true); set(v) { sp.edit().putBoolean("direct", v).apply() }
+    var openDirect: Boolean get() = sp.getBoolean("direct", false); set(v) { sp.edit().putBoolean("direct", v).apply() }
     var parental: Boolean get() = sp.getBoolean("parental", true); set(v) { sp.edit().putBoolean("parental", v).apply() }
     var active: Int get() = sp.getInt("active", 0); set(v) { sp.edit().putInt("active", v).apply() }
 
@@ -141,6 +141,9 @@ class Store(c: Context) {
         val o = obj(k)
         return o.keys().asSequence().map { o.getJSONObject(it) }.filter { it.getString("kind") == kind }.sortedByDescending { it.optLong("t") }.map { fromJ(it) }.toList()
     }
+    // El orden (A–Z, recientes, etc.) de cada sección se recuerda siempre
+    fun sortOf(kind: String) = sp.getInt("sort_$kind", 0)
+    fun setSort(kind: String, v: Int) { sp.edit().putInt("sort_$kind", v).apply() }
     fun isFav(i: Item) = obj("fav").has(key(i))
     fun toggleFav(i: Item) { val o = obj("fav"); if (o.has(key(i))) o.remove(key(i)) else o.put(key(i), toJ(i)); put("fav", o) }
     fun favs(kind: String) = list("fav", kind)

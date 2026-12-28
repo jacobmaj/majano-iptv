@@ -64,6 +64,7 @@ class BrowseState {
     var onlyNew by mutableStateOf(false)          // solo lo agregado en los últimos 7 días
     var jump by mutableStateOf<Char?>(null)       // letra pedida en el índice A–Z
     var auto by mutableStateOf(false)             // reproducir directo al abrir (último canal)
+    var loaded = false                            // ya se cargó el orden guardado
     val list = LazyListState()
     val grid = LazyGridState()
     val cats = LazyListState()
@@ -75,6 +76,8 @@ class BCtx(val kind: String, val bs: BrowseState, val api: Api, val st: Store, v
 @Composable
 fun Browser(kind: String, bs: BrowseState, api: Api, st: Store, active: Boolean, back: () -> Unit, play: (List<PI>, Int) -> Unit) {
     val ctx = LocalContext.current
+    if (!bs.loaded) { bs.sort = st.sortOf(kind); bs.loaded = true }
+    LaunchedEffect(bs.sort) { st.setSort(kind, bs.sort) }
     var refresh by remember { mutableStateOf(0) }
     LaunchedEffect(refresh) {
         if (bs.data == null || refresh > 0) {

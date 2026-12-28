@@ -59,15 +59,7 @@ fun App(st: Store) {
     var api by remember { mutableStateOf(st.profile?.let { mk(ctx, it) }) }
     val a = api
     val states = remember(a) { HashMap<String, BrowseState>() }
-    var s by remember {
-        mutableStateOf<S>(
-            if (a == null) S.Login
-            else {
-                // Abrir directo: si está activado, entra al último canal visto
-                val last = if (st.openDirect) st.history("live").firstOrNull() else null
-                if (last != null) { states.getOrPut("live") { BrowseState() }.apply { cat = last.cat; sel = last; auto = true }; S.Browse("live") } else S.Home
-            })
-    }
+    var s by remember { mutableStateOf<S>(if (a == null) S.Login else S.Home) }
     var ver by remember { mutableStateOf(0) }
     var upd by remember { mutableStateOf<Triple<Long, String, String>?>(null) }
     var chk by remember { mutableStateOf(0) }
@@ -86,9 +78,7 @@ fun App(st: Store) {
     when (val c = s) {
         is S.Login -> Login(st, st.profiles().isNotEmpty(), { api = it; s = S.Home; ver++ }, { s = S.Home })
         is S.Home -> if (a != null) key(ver) {
-            Home(st, a, { s = S.Browse(it) },
-                { kind, id -> states.getOrPut(kind) { BrowseState() }.apply { cat = id; sel = null; q = "" }; s = S.Browse(kind) },
-                { openItem(it) }, { s = S.Search }, { s = S.Settings })
+            Home(st, a, { s = S.Browse(it) }, { openItem(it) }, { s = S.Search }, { s = S.Settings }, { use() })
         }
         is S.Settings -> if (a != null) SettingsScreen(st, a, st.profiles(), st.active, { i -> st.active = i; use() }, { s = S.Login },
             { st.removeActive(); use() }, { use() }, { chk++ }, { s = S.Home })
